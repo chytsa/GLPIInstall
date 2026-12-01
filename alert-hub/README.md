@@ -9,6 +9,12 @@
 `glpi_logs`/`glpi_computers`，自己的狀態（讀取水位、待寄告警佇列）存在
 獨立的 SQLite 檔案中。
 
+> **緊急告警不限於目錄監控**：`severity=urgent` 的判斷只跟告警內容有關，
+> 跟它來自哪個 adapter 無關。P0 目錄異動（directory monitor）會標記
+> `urgent`；之後接上 Trend EDR/防毒軟體後，其偵測到的事件（尤其 critical
+> 等級的威脅）同樣應標記為 `urgent`（見 `adapters/edr_stub.py` 的 TODO 說明），
+> 兩者都會走同一條「立即寄送、不受 digest 間隔限制」的路徑。
+
 ## 架構一覽
 
 ```
