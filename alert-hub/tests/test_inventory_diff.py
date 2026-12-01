@@ -102,6 +102,70 @@ PROCESS_NOISE_ROW = {
     "new_id": None,
 }
 
+# 一筆「欄位」(itemtype_link 為空) 的時間戳記雜訊，例如「最後連線時間」。
+TIMESTAMP_NOISE_ROW = {
+    "id": 14,
+    "itemtype": "Computer",
+    "items_id": 1,
+    "itemtype_link": None,
+    "linked_action": 0,
+    "user_name": None,
+    "date_mod": "2026-11-20 12:00:00",
+    "id_search_option": 9999,
+    "old_value": "2026-11-30 13:29:28",
+    "new_value": "2026-12-01 14:05:27",
+    "old_id": None,
+    "new_id": None,
+}
+
+# 只有 old_value 是時間戳記、new_value 不是，不應被誤判為雜訊。
+PARTIAL_TIMESTAMP_ROW_OLD = {
+    "id": 15,
+    "itemtype": "Computer",
+    "items_id": 1,
+    "itemtype_link": None,
+    "linked_action": 0,
+    "user_name": None,
+    "date_mod": "2026-11-20 13:00:00",
+    "id_search_option": 1,
+    "old_value": "2026-11-30 13:29:28",
+    "new_value": "march/admin",
+    "old_id": None,
+    "new_id": None,
+}
+
+# 只有 new_value 是時間戳記、old_value 不是，不應被誤判為雜訊。
+PARTIAL_TIMESTAMP_ROW_NEW = {
+    "id": 16,
+    "itemtype": "Computer",
+    "items_id": 1,
+    "itemtype_link": None,
+    "linked_action": 0,
+    "user_name": None,
+    "date_mod": "2026-11-20 14:00:00",
+    "id_search_option": 1,
+    "old_value": "march",
+    "new_value": "2026-12-01 14:05:27",
+    "old_id": None,
+    "new_id": None,
+}
+
+# 「最後登入使用者」之類的欄位，用 id_search_option 排除清單過濾。
+LAST_USER_ROW = {
+    "id": 17,
+    "itemtype": "Computer",
+    "items_id": 1,
+    "itemtype_link": None,
+    "linked_action": 0,
+    "user_name": None,
+    "date_mod": "2026-11-20 15:00:00",
+    "id_search_option": 42,
+    "old_value": "march",
+    "new_value": "march/admin",
+    "old_id": None,
+    "new_id": None,
+}
+
 
 class InventoryDiffDetectorTests(unittest.TestCase):
     def test_only_fetches_rows_after_watermark(self):
@@ -157,6 +221,61 @@ class InventoryDiffDetectorTests(unittest.TestCase):
         self.assertIn("memory", kept_links)
         self.assertIn("os_version", kept_links)
         self.assertNotIn("Item_Process", kept_links)
+
+    def test_exclude_timestamp_only_changes_filters_full_timestamp_pair(self):
+        rows = [TIMESTAMP_NOISE_ROW]
+        alerts = build_alerts_from_log_rows(
+            rows, computer_names={1: "desktop-01"}, exclude_timestamp_only_changes=True
+        )
+        self.assertEqual(alerts, [])
+
+    def test_exclude_timestamp_only_changes_disabled_keeps_row(self):
+        rows = [TIMESTAMP_NOISE_ROW]
+        alerts = build_alerts_from_log_rows(
+            rows, computer_names={1: "desktop-01"}, exclude_timestamp_only_changes=False
+        )
+        self.assertEqual([a.detail["glpi_log_id"] for a in alerts], [14])
+
+    def test_exclude_timestamp_only_changes_does_not_misfire_on_partial_match(self):
+        rows = [PARTIAL_TIMESTAMP_ROW_OLD, PARTIAL_TIMESTAMP_ROW_NEW]
+        alerts = build_alerts_from_log_rows(
+            rows, computer_names={1: "desktop-01"}, exclude_timestamp_only_changes=True
+        )
+        self.assertEqual([a.detail["glpi_log_id"] for a in alerts], [15, 16])
+
+    def test_excluded_id_search_options_filters_matching_rows(self):
+        rows = [LAST_USER_ROW, PARTIAL_TIMESTAMP_ROW_NEW]
+        alerts = build_alerts_from_log_rows(
+            rows, computer_names={1: "desktop-01"}, excluded_id_search_options=[42]
+        )
+        self.assertEqual([a.detail["glpi_log_id"] for a in alerts], [16])
+
+    def test_excluded_id_search_options_does_not_affect_other_rows(self):
+        rows = [LAST_USER_ROW, PARTIAL_TIMESTAMP_ROW_NEW]
+        alerts = build_alerts_from_log_rows(
+            rows, computer_names={1: "desktop-01"}, excluded_id_search_options=[9999]
+        )
+        self.assertEqual(
+            sorted(a.detail["glpi_log_id"] for a in alerts), [16, 17]
+        )
+
+    def test_all_three_filters_are_independent_and_combine(self):
+        rows = [
+            PROCESS_NOISE_ROW,
+            TIMESTAMP_NOISE_ROW,
+            LAST_USER_ROW,
+            PARTIAL_TIMESTAMP_ROW_NEW,
+        ]
+        alerts = build_alerts_from_log_rows(
+            rows,
+            computer_names={1: "desktop-01"},
+            excluded_itemtype_links=["Item_Process"],
+            exclude_timestamp_only_changes=True,
+            excluded_id_search_options=[42],
+        )
+        # 只有 PARTIAL_TIMESTAMP_ROW_NEW (id=16) 應該存活，其他三筆各自
+        # 因為 itemtype_link / 時間戳記 / id_search_option 被過濾掉。
+        self.assertEqual([a.detail["glpi_log_id"] for a in alerts], [16])
 
 
 if __name__ == "__main__":

@@ -72,6 +72,8 @@ FLUSH PRIVILEGES;
 | `glpi_db.*` | GLPI 資料庫連線資訊，`user`/`password` 請用上面建立的唯讀帳號 |
 | `glpi_db.watched_itemtypes` | 要偵測哪些 GLPI itemtype 的異動，預設 `[Computer]` |
 | `glpi_db.excluded_itemtype_links` | 要排除哪些 `glpi_logs.itemtype_link`，不產生告警，預設 `[Item_Process]`（GLPI-Agent 每次 inventory 回報的行程快照，幾乎每次都變動，對組態異動通知沒有價值，會淹沒真正有意義的異動）；若發現其他雜訊來源可自行加入 |
+| `glpi_db.exclude_timestamp_only_changes` | 是否排除 old_value/new_value 皆為完整時間戳記格式（`YYYY-MM-DD HH:MM:SS`）的列，預設 `true`。這類通常是「最後連線時間」等每次 inventory 幾乎都必然變動的欄位，對異動通知沒有價值 |
+| `glpi_db.excluded_id_search_options` | 要排除哪些 `glpi_logs.id_search_option`，預設 `[]`。適用於 `itemtype_link` 為空（顯示為「欄位」）的直接欄位變更，例如「最後登入使用者」。GLPI 的 `id_search_option` 編號依版本/外掛環境可能不同，無法寫死預設值；可從告警的 `detail.glpi_log_id` 查 `SELECT id_search_option, itemtype_link FROM glpi_logs WHERE id = <id>;`（唯讀帳號即可）找出編號後加入此清單 |
 | `state_db_path` | alert-hub 自己的 SQLite 狀態檔路徑 |
 | `digest.interval_hours` | 一般告警多久彙整寄一次（小時），例如 `24`=一天一封、`12`=一天兩封，可自行調整 |
 | `recipients.default` | 沒有特別規則時的預設收件人 |
@@ -90,6 +92,11 @@ FLUSH PRIVILEGES;
 > alert-hub 這端過濾，GLPI 資料庫裡仍會保留這些雜訊紀錄。若想從源頭就不
 > 要讓 glpi-agent 收集 process 清單，可以在 glpi-agent 設定檔加上
 > `no-category = process`（需另外在 agent 端設定，不在本專案範圍內）。
+
+> **已知現況（暫不處理）**：`DeviceNetworkCard` 類的欄位變更有時會在同一次
+> digest 裡短時間內出現多次新增/移除交替（例如 VPN 虛擬網卡、睡眠喚醒造成
+> 網卡短暫消失又出現），目前沒有針對這個情況做去重或防手震處理，之後有
+> 需要可以再評估。
 
 ## 部署排程（cron 或 systemd timer）
 

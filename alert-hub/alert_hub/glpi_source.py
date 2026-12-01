@@ -8,9 +8,23 @@
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from .models import SOURCE_INVENTORY_DIFF, SEVERITY_NORMAL, Alert
+
+_FULL_TIMESTAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+
+
+def _looks_like_full_timestamp(value: Any) -> bool:
+    """判斷值是否為完整的 `YYYY-MM-DD HH:MM:SS` 時間戳記格式。
+
+    用來偵測「最後連線時間」之類幾乎每次 inventory 都會變、對組態異動
+    通知沒有價值的欄位。`None` 或非字串一律視為不符合。
+    """
+    if not isinstance(value, str):
+        return False
+    return bool(_FULL_TIMESTAMP_RE.match(value.strip()))
 
 try:  # pragma: no cover - 匯入失敗只在真的要連線時才會造成問題
     import pymysql
@@ -67,6 +81,8 @@ def build_alerts_from_log_rows(
     rows: list[dict[str, Any]],
     computer_names: dict[int, str],
     excluded_itemtype_links: list[str] | None = None,
+    exclude_timestamp_only_changes: bool = False,
+    excluded_id_search_options: list[int] | None = None,
 ) -> list[Alert]:
     """純函式：把 glpi_logs 的原始列轉成統一的 Alert 格式。可離線單元測試。
 
@@ -74,14 +90,28 @@ def build_alerts_from_log_rows(
     ["Computer"]），host 會用 glpi_computers.name；找不到名稱時退回
     `Computer#<id>` 避免遺失這筆告警。
 
-    `excluded_itemtype_links` 用來濾掉特定 `itemtype_link`（例如預設的
-    `Item_Process`：GLPI-Agent 每次 inventory 回報的行程快照，幾乎每次都
-    變動，對組態異動通知沒有價值）。清單為空/未提供時不過濾任何東西。
+    三個過濾條件彼此獨立，任一命中即過濾掉該列：
+    - `excluded_itemtype_links`：濾掉特定 `itemtype_link`（例如預設的
+      `Item_Process`：GLPI-Agent 每次 inventory 回報的行程快照，幾乎每次
+      都變動，對組態異動通知沒有價值）。清單為空/未提供時不過濾。
+    - `exclude_timestamp_only_changes`：當 old_value/new_value 都是完整的
+      `YYYY-MM-DD HH:MM:SS` 時間戳記格式時過濾掉（通常是「最後連線時間」
+      等必然每次都變的欄位，對異動通知沒有價值）。
+    - `excluded_id_search_options`：濾掉特定 `id_search_option`（GLPI 的
+      搜尋選項編號依版本/環境可能不同，無法寫死猜測預設值，需自行從
+      `detail.glpi_log_id` 查出要排除的編號）。
     """
     excluded = set(excluded_itemtype_links or [])
+    excluded_search_options = set(excluded_id_search_options or [])
     alerts: list[Alert] = []
     for row in rows:
         if row.get("itemtype_link") in excluded:
+            continue
+        if row.get("id_search_option") in excluded_search_options:
+            continue
+        if exclude_timestamp_only_changes and _looks_like_full_timestamp(
+            row.get("old_value")
+        ) and _looks_like_full_timestamp(row.get("new_value")):
             continue
         items_id = row["items_id"]
         if row["itemtype"] == "Computer":

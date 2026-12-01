@@ -15,6 +15,8 @@ class InventoryDiffAdapter(Adapter):
         db_config,
         watched_itemtypes: list[str] | None = None,
         excluded_itemtype_links: list[str] | None = None,
+        exclude_timestamp_only_changes: bool | None = None,
+        excluded_id_search_options: list[int] | None = None,
     ):
         self.db_config = db_config
         self.watched_itemtypes = watched_itemtypes or db_config.watched_itemtypes
@@ -22,6 +24,16 @@ class InventoryDiffAdapter(Adapter):
             excluded_itemtype_links
             if excluded_itemtype_links is not None
             else db_config.excluded_itemtype_links
+        )
+        self.exclude_timestamp_only_changes = (
+            exclude_timestamp_only_changes
+            if exclude_timestamp_only_changes is not None
+            else db_config.exclude_timestamp_only_changes
+        )
+        self.excluded_id_search_options = (
+            excluded_id_search_options
+            if excluded_id_search_options is not None
+            else db_config.excluded_id_search_options
         )
 
     def collect(self, store: AlertStore) -> list[Alert]:
@@ -36,7 +48,11 @@ class InventoryDiffAdapter(Adapter):
             conn.close()
 
         alerts = glpi_source.build_alerts_from_log_rows(
-            rows, computer_names, self.excluded_itemtype_links
+            rows,
+            computer_names,
+            self.excluded_itemtype_links,
+            self.exclude_timestamp_only_changes,
+            self.excluded_id_search_options,
         )
         new_watermark = glpi_source.compute_new_watermark(rows, watermark)
         if new_watermark != watermark:

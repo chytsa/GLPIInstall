@@ -24,6 +24,17 @@ glpi_db:
   # 因此預設排除。若之後發現其他雜訊來源，可在此清單繼續加入。
   excluded_itemtype_links:
     - Item_Process
+  # 排除 old_value/new_value 皆為完整時間戳記格式（YYYY-MM-DD HH:MM:SS）的列。
+  # 這類通常是「最後連線時間」、「最後 inventory 時間」等每次 inventory
+  # 幾乎都必然變動的欄位，對異動通知沒有價值，因此預設開啟。
+  exclude_timestamp_only_changes: true
+  # 排除特定的 glpi_logs.id_search_option（適用於 itemtype_link 為空、
+  # 顯示為「欄位」的直接欄位變更，例如「最後登入使用者」）。
+  # GLPI 的 id_search_option 編號依版本/外掛環境可能不同，無法在這裡
+  # 寫死猜測的預設值；若發現某個直接欄位變更是雜訊，可以從告警的
+  # detail.glpi_log_id 查 `SELECT id_search_option, itemtype_link FROM
+  # glpi_logs WHERE id = <id>;`（唯讀帳號即可）找出編號後加進這個清單。
+  excluded_id_search_options: []
 
 # ---------------------------------------------------------------------------
 # alert-hub 自己的狀態儲存（SQLite，不會寫入 GLPI 資料庫）

@@ -21,6 +21,8 @@ class GlpiDbConfig:
     password: str
     watched_itemtypes: list[str]
     excluded_itemtype_links: list[str]
+    exclude_timestamp_only_changes: bool
+    excluded_id_search_options: list[int]
 
 
 @dataclasses.dataclass
@@ -94,6 +96,8 @@ def parse_config(raw: dict) -> AlertHubConfig:
         password=_require(db_raw, "password", "glpi_db"),
         watched_itemtypes=list(db_raw.get("watched_itemtypes", ["Computer"])),
         excluded_itemtype_links=list(db_raw.get("excluded_itemtype_links", ["Item_Process"])),
+        exclude_timestamp_only_changes=bool(db_raw.get("exclude_timestamp_only_changes", True)),
+        excluded_id_search_options=list(db_raw.get("excluded_id_search_options", [])),
     )
 
     digest_raw = raw.get("digest", {})
