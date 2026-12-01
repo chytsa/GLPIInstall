@@ -1,0 +1,23 @@
+# systemd timer 替代方案（若不想用 /etc/cron.d，可改用這組）
+#
+# 安裝方式：
+#   sudo cp alert-hub.service alert-hub.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now alert-hub.timer
+#
+# 取捨說明：本服務設計上不需要常駐 daemon——
+# 每次觸發只做「收集 -> 判斷要不要寄 -> 寄」就結束，狀態都存在 SQLite，
+# 不需要程式本身維持記憶體內狀態或自己的排程迴圈。用 oneshot service
+# 搭配 timer（或等效的 cron）比寫一個常駐程式更簡單、更不容易因程式
+# 本身掛掉而整天收不到通知（systemd/cron 會各自獨立觸發下一次）。
+
+[Unit]
+Description=alert-hub：收集 GLPI 組態異動並寄送通知
+After=network-online.target mariadb.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/alert-hub
+ExecStart=/usr/bin/python3 /opt/alert-hub/run.py run --config /etc/alert-hub/config.yaml
+User=root

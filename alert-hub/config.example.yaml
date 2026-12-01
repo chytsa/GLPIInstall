@@ -1,0 +1,77 @@
+# alert-hub 設定檔範例
+#
+# 複製此檔為 config.yaml 並依實際環境修改，建議權限設為 600（內含 DB/SMTP 密碼）。
+#   cp config.example.yaml config.yaml
+#   chmod 600 config.yaml
+
+# ---------------------------------------------------------------------------
+# GLPI 資料庫（唯讀帳號）——用來偵測 glpi_logs 內的組態異動
+# ---------------------------------------------------------------------------
+glpi_db:
+  host: 127.0.0.1
+  port: 3306
+  database: glpi
+  user: alert_hub_ro          # 請建立專用唯讀帳號，見 README「唯讀帳號設定」一節
+  password: "CHANGE_ME"
+  # 只偵測這些 GLPI itemtype 的異動（glpi_logs.itemtype）。
+  # Computer 涵蓋 Linux 與 Windows 的 GLPI-Agent 回報的主機（硬體/軟體/OS 等欄位變更）。
+  watched_itemtypes:
+    - Computer
+
+# ---------------------------------------------------------------------------
+# alert-hub 自己的狀態儲存（SQLite，不會寫入 GLPI 資料庫）
+# ---------------------------------------------------------------------------
+state_db_path: /var/lib/alert-hub/alert_hub.sqlite3
+
+# ---------------------------------------------------------------------------
+# Digest（一般告警批次彙整）排程設定
+# ---------------------------------------------------------------------------
+digest:
+  # 多久彙整寄一次一般告警，單位小時。例如 24 = 一天一封、12 = 一天兩封。
+  # 本程式不會自己啟動排程迴圈，而是由 cron/systemd timer 定期呼叫
+  # `alert-hub run`，每次執行時都會檢查「距離上次成功寄出 digest 是否已達此間隔」。
+  interval_hours: 24
+
+# ---------------------------------------------------------------------------
+# 收件人設定：依優先順序 by_severity > by_source_type > default 決定收件人
+# ---------------------------------------------------------------------------
+recipients:
+  default:
+    - it-admin@example.com
+  by_source_type:
+    edr:
+      - security-team@example.com
+    directory_monitor:
+      - security-team@example.com
+  by_severity:
+    urgent:
+      - security-team@example.com
+
+# ---------------------------------------------------------------------------
+# SMTP 設定
+# ---------------------------------------------------------------------------
+smtp:
+  host: smtp.example.com
+  port: 587
+  use_tls: true
+  username: alert-hub@example.com
+  password: "CHANGE_ME"
+  from_address: alert-hub@example.com
+  subject_prefix: "[GLPI 告警]"
+
+# ---------------------------------------------------------------------------
+# 來源 adapter 開關（本階段僅 inventory_diff 真正運作）
+# ---------------------------------------------------------------------------
+adapters:
+  inventory_diff:
+    enabled: true
+  edr:
+    enabled: false        # TODO: 待 Trend EDR（Vision One/Deep Security/Apex One）API 細節確定後串接
+  directory_monitor:
+    enabled: false         # TODO: 待目錄監控程式確定後串接
+    # P0（最高優先）目錄前綴清單：命中時告警 severity 會是 urgent，走即時寄送。
+    # 其餘受監控但不在此清單的路徑，severity 為 normal，走 digest。
+    p0_paths:
+      - /etc
+      - /root
+      - "C:\\Windows\\System32\\config"

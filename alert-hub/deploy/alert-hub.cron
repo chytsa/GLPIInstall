@@ -1,0 +1,14 @@
+# /etc/cron.d/alert-hub 範例
+#
+# 安裝方式：
+#   sudo cp alert-hub.cron /etc/cron.d/alert-hub
+#   sudo chmod 644 /etc/cron.d/alert-hub
+#
+# 建議每 10~15 分鐘跑一次：
+#   - inventory_diff 的讀取成本很低（只查詢 glpi_logs 的增量）
+#   - urgent 告警的「即時性」取決於這個頻率，不是 digest 的 interval_hours
+#   - digest 多久寄一次完全由 config.yaml 的 digest.interval_hours 控制，
+#     跟這裡的 cron 頻率是兩回事：cron 只負責「多常去檢查一次該不該寄」
+#
+# 請依實際部署路徑調整下面的工作目錄與 python3 路徑。
+*/10 * * * * root cd /opt/alert-hub && /usr/bin/python3 run.py run --config /etc/alert-hub/config.yaml >> /var/log/alert-hub.log 2>&1

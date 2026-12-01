@@ -1,0 +1,7 @@
+# alert-hub 相依套件
+#
+# PyYAML       讀取巢狀的 config.yaml（收件人分組、P0 路徑清單、SMTP 設定）
+# PyMySQL      純 Python 的 MySQL/MariaDB client，唯讀查詢 glpi_logs / glpi_computers，
+#              不需要系統層的 libmysqlclient-dev，方便在 Ubuntu 上快速部署
+PyYAML>=6.0
+PyMySQL>=1.1

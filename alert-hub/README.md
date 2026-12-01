@@ -1,0 +1,159 @@
+# alert-hub：GLPI 告警彙整通知系統
+
+獨立於 GLPI 主系統之外的服務。第一階段功能：偵測 GLPI-Agent 回報造成的
+組態異動（硬體/軟體/OS 等欄位變更），依設定的間隔彙整成 digest 信件寄出；
+同時預留 Trend EDR（Vision One/Deep Security/Apex One）與目錄監控
+（directory monitor）的介面骨架，之後接上即可共用同一套彙整/派送邏輯。
+
+本服務**不會修改 GLPI 核心程式或資料庫結構**，只用唯讀帳號 SELECT
+`glpi_logs`/`glpi_computers`，自己的狀態（讀取水位、待寄告警佇列）存在
+獨立的 SQLite 檔案中。
+
+## 架構一覽
+
+```
+GLPI-Agent（Ubuntu/Windows）
+    └─ 回報 inventory 給 GLPI server
+         └─ GLPI 寫入 glpi_logs（欄位異動歷程，GLPI 內建）
+              └─ alert-hub 的 inventory_diff adapter（唯讀 SELECT）
+                                                              \
+Trend EDR（TODO，見 adapters/edr_stub.py）  ─────────────────── 統一的 Alert 格式
+                                                              /      │
+目錄監控（TODO，見 adapters/directory_monitor_stub.py）──────      │
+                                                                     ▼
+                                                        SQLite 告警佇列（store.py）
+                                                           ├─ urgent → 立即寄送
+                                                           └─ normal → digest 批次寄送
+```
+
+為什麼用「直接讀 `glpi_logs`」而不是 GLPI REST API：`glpi_logs` 本身就是
+GLPI 處理 inventory 時自動寫入的欄位級異動歷程（old_value/new_value），
+直接增量查詢（`WHERE id > 水位`）比用 REST API 重新抓快照、自己寫 diff
+邏輯更簡單、更便宜。**這個選擇只影響 `inventory_diff` 這一個 adapter 內部
+怎麼拿資料**，EDR/目錄監控是完全獨立的 adapter，各自走自己的資料來源
+（webhook/API/檔案系統事件…），彼此透過同一個 `Adapter.collect() -> list[Alert]`
+介面接進來，互不影響。
+
+## 安裝
+
+```bash
+cd alert-hub
+python3 -m venv venv && source venv/bin/activate
+pip install -r requirements.txt
+cp config.example.yaml config.yaml   # 依下方「設定檔欄位說明」修改
+chmod 600 config.yaml
+mkdir -p /var/lib/alert-hub
+python3 run.py init-db --config config.yaml
+```
+
+## 設定 GLPI 資料庫唯讀帳號
+
+請勿沿用 GLPI 應用程式本身的 DB 帳號；建立一個只有 SELECT 權限的專用帳號：
+
+```sql
+CREATE USER 'alert_hub_ro'@'localhost' IDENTIFIED BY '請換成高強度密碼';
+GRANT SELECT ON glpi.* TO 'alert_hub_ro'@'localhost';
+FLUSH PRIVILEGES;
+```
+
+若 alert-hub 跑在不同主機，把 `'localhost'` 換成該主機的來源 IP/網段，並
+確認 MariaDB 有開放該來源連線（`bind-address`、防火牆）。
+
+## 設定檔欄位說明（`config.yaml`）
+
+| 欄位 | 說明 |
+|---|---|
+| `glpi_db.*` | GLPI 資料庫連線資訊，`user`/`password` 請用上面建立的唯讀帳號 |
+| `glpi_db.watched_itemtypes` | 要偵測哪些 GLPI itemtype 的異動，預設 `[Computer]` |
+| `state_db_path` | alert-hub 自己的 SQLite 狀態檔路徑 |
+| `digest.interval_hours` | 一般告警多久彙整寄一次（小時），例如 `24`=一天一封、`12`=一天兩封，可自行調整 |
+| `recipients.default` | 沒有特別規則時的預設收件人 |
+| `recipients.by_source_type` | 依告警來源（`inventory_diff`/`edr`/`directory_monitor`）指定收件人，優先於 `default` |
+| `recipients.by_severity` | 依嚴重度（`normal`/`urgent`）指定收件人，優先於 `by_source_type`；例如把所有 `urgent` 都另外通知資安信箱 |
+| `smtp.*` | SMTP 伺服器設定 |
+| `adapters.inventory_diff.enabled` | 是否啟用組態異動偵測（本階段預設 `true`） |
+| `adapters.edr.enabled` | 是否啟用 EDR adapter（目前是骨架，啟用也不會產生告警） |
+| `adapters.directory_monitor.enabled` | 是否啟用目錄監控 adapter（目前是骨架） |
+| `adapters.directory_monitor.p0_paths` | P0（最高優先）目錄清單，命中時告警會是 `urgent` 並立即寄送 |
+
+收件人解析順序：`by_severity` > `by_source_type` > `default`（見
+`config.py` 的 `RecipientsConfig.resolve()`）。
+
+## 部署排程（cron 或 systemd timer）
+
+本程式刻意不做成常駐 daemon：每次被觸發只做「收集 → 判斷要不要寄 →
+寄」就結束，所有狀態都在 SQLite 裡，交給系統層的排程器（cron/systemd）
+定期觸發即可，不用自己維護排程迴圈與程序存活問題。
+
+沿用本 repo 其他安裝腳本的慣例，提供 `/etc/cron.d` 範例（`deploy/alert-hub.cron`）；
+若你偏好 systemd timer，`deploy/alert-hub.service` + `deploy/alert-hub.timer`
+是等效的替代方案，README 內有取捨說明。建議排程頻率 10~15 分鐘一次——
+這個頻率只影響「多快發現新的 urgent 告警 / 多快去檢查 digest 時間到了沒」，
+不等於 digest 的實際寄送頻率（那由 `digest.interval_hours` 決定）。
+
+## 手動測試
+
+```bash
+# 1. 測試 SMTP 設定是否正確
+python3 run.py test-mail --config config.yaml --to you@example.com
+
+# 2. 跑一次完整流程（收集 inventory_diff -> urgent 立即寄 -> digest 視間隔寄）
+python3 run.py run --config config.yaml -v
+
+# 3. 查看目前還有多少告警等待寄出
+python3 run.py show-pending --config config.yaml
+```
+
+**測試 digest 批次**：第一次執行 `run` 後，若同一個收件群組在
+`digest.interval_hours` 內又執行一次 `run`，不會重複寄信（可用
+`show-pending` 確認待寄數量沒有被清空）；把 `digest.interval_hours`
+臨時改小（例如 `0.01` 等於 36 秒）可以快速驗證到期後確實會寄出。
+
+**測試 urgent 即時寄送**：目前只有 `directory_monitor`/`edr` 會產生
+urgent 告警，但兩者都是骨架、不會自動觸發。要驗證即時寄送邏輯，可以
+用 Python 直接塞一筆 urgent 測試告警再跑 `run`：
+
+```bash
+python3 - <<'PY'
+from alert_hub.config import load_config
+from alert_hub.models import Alert, SOURCE_DIRECTORY_MONITOR, SEVERITY_URGENT
+from alert_hub.store import AlertStore
+
+config = load_config("config.yaml")
+with AlertStore(config.state_db_path) as store:
+    store.add_alert(Alert(
+        source_type=SOURCE_DIRECTORY_MONITOR,
+        host="test-host",
+        severity=SEVERITY_URGENT,
+        summary="手動測試：P0 目錄異動",
+        detail={"path": "/etc/passwd"},
+    ))
+PY
+python3 run.py run --config config.yaml -v   # 應該立即寄出一封「緊急」信
+```
+
+## 未來如何接入 Trend EDR / 目錄監控
+
+兩者都已有介面骨架，只要新增一個實作 `Adapter.collect()` 的類別即可，
+完全不需要更動 `store.py`/`dispatcher.py`/其他 adapter：
+
+1. **EDR**：編輯 `alert_hub/adapters/edr_stub.py` 內的 `EdrAdapter.collect()`，
+   依選用的 Trend 產品串接其 API/webhook/Syslog，把每筆告警轉成 `Alert`
+   （通常 `severity` 應為 `urgent`），並用
+   `store.get_source_watermark()`/`set_source_watermark()` 記錄處理進度。
+   檔案開頭已有詳細 TODO 清單與範例程式碼片段。
+2. **目錄監控**：編輯 `alert_hub/adapters/directory_monitor_stub.py` 內的
+   `DirectoryMonitorAdapter.collect()`，接上實際的檔案系統監控機制
+   （inotify/Windows API/既有 FIM 工具），對每筆事件呼叫已實作好、已有
+   單元測試覆蓋的 `is_p0_path()` 判斷是否命中 `p0_paths` 清單來決定
+   `severity`。
+3. 在 `config.yaml` 把對應 adapter 的 `enabled` 改成 `true`、依需要調整
+   `recipients.by_source_type`，即可與既有的 digest/urgent 邏輯共用。
+
+## 執行測試
+
+```bash
+cd alert-hub
+pip install -r requirements.txt
+python3 -m unittest discover -s tests -v
+```
