@@ -10,9 +10,19 @@ from .base import Adapter
 class InventoryDiffAdapter(Adapter):
     source_type = SOURCE_INVENTORY_DIFF
 
-    def __init__(self, db_config, watched_itemtypes: list[str] | None = None):
+    def __init__(
+        self,
+        db_config,
+        watched_itemtypes: list[str] | None = None,
+        excluded_itemtype_links: list[str] | None = None,
+    ):
         self.db_config = db_config
         self.watched_itemtypes = watched_itemtypes or db_config.watched_itemtypes
+        self.excluded_itemtype_links = (
+            excluded_itemtype_links
+            if excluded_itemtype_links is not None
+            else db_config.excluded_itemtype_links
+        )
 
     def collect(self, store: AlertStore) -> list[Alert]:
         watermark = int(store.get_source_watermark(self.source_type) or 0)
@@ -25,7 +35,9 @@ class InventoryDiffAdapter(Adapter):
         finally:
             conn.close()
 
-        alerts = glpi_source.build_alerts_from_log_rows(rows, computer_names)
+        alerts = glpi_source.build_alerts_from_log_rows(
+            rows, computer_names, self.excluded_itemtype_links
+        )
         new_watermark = glpi_source.compute_new_watermark(rows, watermark)
         if new_watermark != watermark:
             store.set_source_watermark(self.source_type, str(new_watermark))

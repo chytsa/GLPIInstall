@@ -17,6 +17,13 @@ glpi_db:
   # Computer 涵蓋 Linux 與 Windows 的 GLPI-Agent 回報的主機（硬體/軟體/OS 等欄位變更）。
   watched_itemtypes:
     - Computer
+  # 排除這些 glpi_logs.itemtype_link，不產生告警。
+  # Item_Process 是 GLPI-Agent 每次 inventory 回報的「目前執行中行程」快照
+  # （PID/CPU%/記憶體使用量），幾乎每次 inventory 都會變動，對「組態異動
+  # 通知」沒有價值，反而會淹沒真正有意義的異動（軟體版本更新、網卡增減等），
+  # 因此預設排除。若之後發現其他雜訊來源，可在此清單繼續加入。
+  excluded_itemtype_links:
+    - Item_Process
 
 # ---------------------------------------------------------------------------
 # alert-hub 自己的狀態儲存（SQLite，不會寫入 GLPI 資料庫）

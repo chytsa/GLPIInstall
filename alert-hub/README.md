@@ -71,6 +71,7 @@ FLUSH PRIVILEGES;
 |---|---|
 | `glpi_db.*` | GLPI 資料庫連線資訊，`user`/`password` 請用上面建立的唯讀帳號 |
 | `glpi_db.watched_itemtypes` | 要偵測哪些 GLPI itemtype 的異動，預設 `[Computer]` |
+| `glpi_db.excluded_itemtype_links` | 要排除哪些 `glpi_logs.itemtype_link`，不產生告警，預設 `[Item_Process]`（GLPI-Agent 每次 inventory 回報的行程快照，幾乎每次都變動，對組態異動通知沒有價值，會淹沒真正有意義的異動）；若發現其他雜訊來源可自行加入 |
 | `state_db_path` | alert-hub 自己的 SQLite 狀態檔路徑 |
 | `digest.interval_hours` | 一般告警多久彙整寄一次（小時），例如 `24`=一天一封、`12`=一天兩封，可自行調整 |
 | `recipients.default` | 沒有特別規則時的預設收件人 |
@@ -84,6 +85,11 @@ FLUSH PRIVILEGES;
 
 收件人解析順序：`by_severity` > `by_source_type` > `default`（見
 `config.py` 的 `RecipientsConfig.resolve()`）。
+
+> **補充（agent 端的互補做法）**：`glpi_db.excluded_itemtype_links` 是在
+> alert-hub 這端過濾，GLPI 資料庫裡仍會保留這些雜訊紀錄。若想從源頭就不
+> 要讓 glpi-agent 收集 process 清單，可以在 glpi-agent 設定檔加上
+> `no-category = process`（需另外在 agent 端設定，不在本專案範圍內）。
 
 ## 部署排程（cron 或 systemd timer）
 

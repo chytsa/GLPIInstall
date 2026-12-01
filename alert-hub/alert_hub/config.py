@@ -20,6 +20,7 @@ class GlpiDbConfig:
     user: str
     password: str
     watched_itemtypes: list[str]
+    excluded_itemtype_links: list[str]
 
 
 @dataclasses.dataclass
@@ -92,6 +93,7 @@ def parse_config(raw: dict) -> AlertHubConfig:
         user=_require(db_raw, "user", "glpi_db"),
         password=_require(db_raw, "password", "glpi_db"),
         watched_itemtypes=list(db_raw.get("watched_itemtypes", ["Computer"])),
+        excluded_itemtype_links=list(db_raw.get("excluded_itemtype_links", ["Item_Process"])),
     )
 
     digest_raw = raw.get("digest", {})

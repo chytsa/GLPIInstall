@@ -66,15 +66,23 @@ def fetch_computer_names(conn, computer_ids: list[int]) -> dict[int, str]:
 def build_alerts_from_log_rows(
     rows: list[dict[str, Any]],
     computer_names: dict[int, str],
+    excluded_itemtype_links: list[str] | None = None,
 ) -> list[Alert]:
     """純函式：把 glpi_logs 的原始列轉成統一的 Alert 格式。可離線單元測試。
 
     目前只處理 itemtype == 'Computer' 的列（watched_itemtypes 預設即為
     ["Computer"]），host 會用 glpi_computers.name；找不到名稱時退回
     `Computer#<id>` 避免遺失這筆告警。
+
+    `excluded_itemtype_links` 用來濾掉特定 `itemtype_link`（例如預設的
+    `Item_Process`：GLPI-Agent 每次 inventory 回報的行程快照，幾乎每次都
+    變動，對組態異動通知沒有價值）。清單為空/未提供時不過濾任何東西。
     """
+    excluded = set(excluded_itemtype_links or [])
     alerts: list[Alert] = []
     for row in rows:
+        if row.get("itemtype_link") in excluded:
+            continue
         items_id = row["items_id"]
         if row["itemtype"] == "Computer":
             host = computer_names.get(items_id, f"Computer#{items_id}")
