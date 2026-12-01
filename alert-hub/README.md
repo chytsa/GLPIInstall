@@ -98,6 +98,56 @@ FLUSH PRIVILEGES;
 > 網卡短暫消失又出現），目前沒有針對這個情況做去重或防手震處理，之後有
 > 需要可以再評估。
 
+## 如何查詢要排除的 `id_search_option`
+
+當收到的告警裡出現 `itemtype_link` 為空（顯示為「欄位」）的雜訊時，可以
+依下面步驟查出對應的 `id_search_option`，再加進 `glpi_db.excluded_id_search_options`。
+
+1. 用唯讀帳號連進 MariaDB（連線方式比照上面「設定 GLPI 資料庫唯讀帳號」
+   一節建立的帳號）：
+
+   ```bash
+   mysql -h 127.0.0.1 -u alert_hub_ro -p glpi
+   ```
+
+2. 先瀏覽最近的 `Computer` 異動紀錄，找出哪些列是雜訊：
+
+   ```sql
+   SELECT id, itemtype, items_id, itemtype_link, id_search_option, old_value, new_value, date_mod
+   FROM glpi_logs
+   WHERE itemtype = 'Computer'
+   ORDER BY id DESC
+   LIMIT 100;
+   ```
+
+   從結果裡找出 `itemtype_link` 為空（顯示為「欄位」）、但 old_value/new_value
+   內容明顯是雜訊（例如使用者名稱、其他不想要的欄位）的那幾列，記下該列的
+   `id_search_option` 數字。
+
+3. 若已經知道某筆告警對應的 `glpi_log_id`（alert-hub 告警的
+   `detail.glpi_log_id`），也可以用單筆查詢直接確認（`12345` 只是範例，
+   請換成實際查到的數字，不要照抄執行）：
+
+   ```sql
+   SELECT id_search_option, itemtype_link FROM glpi_logs WHERE id = 12345;
+   ```
+
+4. **先確認不是時間戳記類欄位**：若該欄位的 old_value/new_value 都是完整
+   時間戳記格式（`YYYY-MM-DD HH:MM:SS`，例如最後連線時間），這類已經會被
+   `exclude_timestamp_only_changes: true` 自動排除，**不需要**另外把它的
+   `id_search_option` 加進 `excluded_id_search_options`。只有「非時間戳記
+   格式」但仍視為雜訊的欄位，才需要手動加入。
+
+5. **完整範例**：假設查到 `id_search_option = 7` 對應的是「最後登入使用者」
+   欄位（`old_value='march'` 變更為 `new_value='march/admin'`），確認這不是
+   時間戳記格式、且判斷對組態異動通知沒有價值後，在 `config.yaml` 加入：
+
+   ```yaml
+   glpi_db:
+     exclude_timestamp_only_changes: true
+     excluded_id_search_options: [7]
+   ```
+
 ## 部署排程（cron 或 systemd timer）
 
 本程式刻意不做成常駐 daemon：每次被觸發只做「收集 → 判斷要不要寄 →
