@@ -71,7 +71,7 @@ FLUSH PRIVILEGES;
 |---|---|
 | `glpi_db.*` | GLPI 資料庫連線資訊，`user`/`password` 請用上面建立的唯讀帳號 |
 | `glpi_db.watched_itemtypes` | 要偵測哪些 GLPI itemtype 的異動，預設 `[Computer]` |
-| `glpi_db.excluded_itemtype_links` | 要排除哪些 `glpi_logs.itemtype_link`，不產生告警，預設 `[Item_Process]`（GLPI-Agent 每次 inventory 回報的行程快照，幾乎每次都變動，對組態異動通知沒有價值，會淹沒真正有意義的異動）；若發現其他雜訊來源可自行加入 |
+| `glpi_db.excluded_itemtype_links` | 要排除哪些 `glpi_logs.itemtype_link`，不產生告警，預設 `[Item_Process, Item_Environment, DeviceNetworkCard, DeviceSoundCard]`：分別是 GLPI-Agent 每次 inventory 回報的行程快照、環境變數快照（幾乎每次都變動/整批新增移除），以及網卡、音效卡變更（實測會在短時間內多次新增/移除交替，雜訊過多，選擇靜態排除整個 itemtype_link，連同真正的硬體異動一併濾掉）；若發現其他雜訊來源可自行加入 |
 | `glpi_db.exclude_timestamp_only_changes` | 是否排除 old_value/new_value 皆為完整時間戳記格式（`YYYY-MM-DD HH:MM:SS`）的列，預設 `true`。這類通常是「最後連線時間」等每次 inventory 幾乎都必然變動的欄位，對異動通知沒有價值 |
 | `glpi_db.excluded_id_search_options` | 要排除哪些 `glpi_logs.id_search_option`，預設 `[]`。適用於 `itemtype_link` 為空（顯示為「欄位」）的直接欄位變更，例如「最後登入使用者」。GLPI 的 `id_search_option` 編號依版本/外掛環境可能不同，無法寫死預設值；可從告警的 `detail.glpi_log_id` 查 `SELECT id_search_option, itemtype_link FROM glpi_logs WHERE id = <id>;`（唯讀帳號即可）找出編號後加入此清單 |
 | `state_db_path` | alert-hub 自己的 SQLite 狀態檔路徑 |
@@ -92,11 +92,27 @@ FLUSH PRIVILEGES;
 > alert-hub 這端過濾，GLPI 資料庫裡仍會保留這些雜訊紀錄。若想從源頭就不
 > 要讓 glpi-agent 收集 process 清單，可以在 glpi-agent 設定檔加上
 > `no-category = process`（需另外在 agent 端設定，不在本專案範圍內）。
+> 同理 `Item_Environment`（環境變數快照）可以用 `no-category = environment`。
 
-> **已知現況（暫不處理）**：`DeviceNetworkCard` 類的欄位變更有時會在同一次
+> **已知現況（靜態排除）**：`DeviceNetworkCard` 類的欄位變更實測會在同一次
 > digest 裡短時間內出現多次新增/移除交替（例如 VPN 虛擬網卡、睡眠喚醒造成
-> 網卡短暫消失又出現），目前沒有針對這個情況做去重或防手震處理，之後有
-> 需要可以再評估。
+> 網卡短暫消失又出現），雜訊過多，因此預設直接把整個 `DeviceNetworkCard`
+> 加進 `excluded_itemtype_links` 靜態排除。這是刻意選擇的取捨：會連同真正
+> 的網卡硬體異動（例如實際更換網卡）一併濾掉，而不是只處理短時間內的
+> 重複新增/移除；若環境內網卡變更本身就是想收到通知的異動，可自行把
+> `DeviceNetworkCard` 從 `excluded_itemtype_links` 移除。
+
+> **已知現況（靜態排除）**：`DeviceSoundCard` 也有類似情況——實測發現同一個
+> 實體音效裝置，在不同次 inventory 可能因系統語系（英文/中文）翻譯不同，
+> 被記錄成不同的裝置名稱（例如 `High Definition Audio Device (2)` 與
+> `High Definition Audio 裝置 (1)`），造成新增/移除交替的雜訊。目前這類
+> 語系改名造成的 flapping 先不另外寫去重邏輯處理——目前的觀察資料是短時間
+> 內一次檢查了橫跨多天的累積資料，之後若每天固定收集 daily 資料仍持續出現
+> 這個問題，再評估是否需要額外的去重機制。現階段比照 `DeviceNetworkCard`
+> 的做法，直接把整個 `DeviceSoundCard` 加進 `excluded_itemtype_links` 靜態
+> 排除，同樣會連同真正的音效卡硬體異動一併濾掉，是刻意選擇的取捨；若環境
+> 內音效卡變更本身就是想收到通知的異動，可自行把 `DeviceSoundCard` 從
+> `excluded_itemtype_links` 移除。
 
 ## 如何查詢要排除的 `id_search_option`
 

@@ -102,6 +102,40 @@ PROCESS_NOISE_ROW = {
     "new_id": None,
 }
 
+# 一筆 DeviceNetworkCard 雜訊列，模擬同一次 digest 裡短時間內多次
+# 新增/移除交替（VPN 虛擬網卡、睡眠喚醒造成）。
+NETWORK_CARD_NOISE_ROW = {
+    "id": 23,
+    "itemtype": "Computer",
+    "items_id": 1,
+    "itemtype_link": "DeviceNetworkCard",
+    "linked_action": 0,
+    "user_name": None,
+    "date_mod": "2026-11-20 21:00:00",
+    "id_search_option": 0,
+    "old_value": "",
+    "new_value": "網路卡 項目 (1)",
+    "old_id": None,
+    "new_id": None,
+}
+
+# 一筆 DeviceSoundCard 雜訊列，模擬同一個實體音效裝置因語系翻譯不同
+# （英文/中文裝置名稱）而被記錄成新增/移除交替。
+SOUND_CARD_NOISE_ROW = {
+    "id": 24,
+    "itemtype": "Computer",
+    "items_id": 1,
+    "itemtype_link": "DeviceSoundCard",
+    "linked_action": 0,
+    "user_name": None,
+    "date_mod": "2026-11-20 22:00:00",
+    "id_search_option": 0,
+    "old_value": "High Definition Audio Device (2)",
+    "new_value": "High Definition Audio 裝置 (1)",
+    "old_id": None,
+    "new_id": None,
+}
+
 # 一筆「欄位」(itemtype_link 為空) 的時間戳記雜訊，例如「最後連線時間」。
 TIMESTAMP_NOISE_ROW = {
     "id": 14,
@@ -221,6 +255,29 @@ class InventoryDiffDetectorTests(unittest.TestCase):
         self.assertIn("memory", kept_links)
         self.assertIn("os_version", kept_links)
         self.assertNotIn("Item_Process", kept_links)
+
+    def test_default_excluded_itemtype_links_filters_device_network_card(self):
+        rows = [r for r in SAMPLE_ROWS if r["itemtype"] == "Computer"] + [NETWORK_CARD_NOISE_ROW]
+        alerts = build_alerts_from_log_rows(
+            rows,
+            computer_names={1: "desktop-01"},
+            excluded_itemtype_links=["Item_Process", "Item_Environment", "DeviceNetworkCard"],
+        )
+        self.assertEqual([a.detail["glpi_log_id"] for a in alerts], [10, 11])
+
+    def test_default_excluded_itemtype_links_filters_device_sound_card(self):
+        rows = [r for r in SAMPLE_ROWS if r["itemtype"] == "Computer"] + [SOUND_CARD_NOISE_ROW]
+        alerts = build_alerts_from_log_rows(
+            rows,
+            computer_names={1: "desktop-01"},
+            excluded_itemtype_links=[
+                "Item_Process",
+                "Item_Environment",
+                "DeviceNetworkCard",
+                "DeviceSoundCard",
+            ],
+        )
+        self.assertEqual([a.detail["glpi_log_id"] for a in alerts], [10, 11])
 
     def test_exclude_timestamp_only_changes_filters_full_timestamp_pair(self):
         rows = [TIMESTAMP_NOISE_ROW]

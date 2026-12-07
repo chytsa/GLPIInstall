@@ -18,12 +18,26 @@ glpi_db:
   watched_itemtypes:
     - Computer
   # 排除這些 glpi_logs.itemtype_link，不產生告警。
-  # Item_Process 是 GLPI-Agent 每次 inventory 回報的「目前執行中行程」快照
-  # （PID/CPU%/記憶體使用量），幾乎每次 inventory 都會變動，對「組態異動
-  # 通知」沒有價值，反而會淹沒真正有意義的異動（軟體版本更新、網卡增減等），
-  # 因此預設排除。若之後發現其他雜訊來源，可在此清單繼續加入。
+  # - Item_Process 是 GLPI-Agent 每次 inventory 回報的「目前執行中行程」快照
+  #   （PID/CPU%/記憶體使用量），幾乎每次 inventory 都會變動，對「組態異動
+  #   通知」沒有價值，反而會淹沒真正有意義的異動（軟體版本更新、網卡增減等）。
+  # - Item_Environment 是環境變數快照，同樣幾乎每次 inventory 都會整批
+  #   新增/移除，對組態異動通知沒有價值。
+  # - DeviceNetworkCard 實測發現會在短時間內出現多次新增/移除交替（例如 VPN
+  #   虛擬網卡、睡眠喚醒造成網卡短暫消失又出現），雜訊過多，因此選擇靜態
+  #   排除整個 itemtype_link；這會連同真正的網卡硬體異動一併濾掉，是刻意
+  #   選擇的取捨，而不是只濾掉短時間內的重複新增/移除。
+  # - DeviceSoundCard 實測發現同一個實體音效裝置在不同次 inventory 可能因
+  #   語系（英文/中文）翻譯不同而被記錄成不同的裝置名稱（例如 "High
+  #   Definition Audio Device (2)" 與 "High Definition Audio 裝置 (1)"），
+  #   造成新增/移除交替的雜訊；與 DeviceNetworkCard 同樣的取捨，選擇靜態
+  #   排除整個 itemtype_link，會連同真正的音效卡硬體異動一併濾掉。
+  # 四者皆預設排除；若之後發現其他雜訊來源，可在此清單繼續加入。
   excluded_itemtype_links:
     - Item_Process
+    - Item_Environment
+    - DeviceNetworkCard
+    - DeviceSoundCard
   # 排除 old_value/new_value 皆為完整時間戳記格式（YYYY-MM-DD HH:MM:SS）的列。
   # 這類通常是「最後連線時間」、「最後 inventory 時間」等每次 inventory
   # 幾乎都必然變動的欄位，對異動通知沒有價值，因此預設開啟。
