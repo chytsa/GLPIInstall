@@ -40,6 +40,26 @@ def group_alerts_by_recipients(
     return groups
 
 
+def dedupe_alerts_by_host_summary(alerts: list[Alert]) -> list[Alert]:
+    """純函式：依 (host, summary) 去重，同一批待寄送清單裡保留第一筆。
+
+    背景：同一次版本升級（例如瀏覽器/套件更新）有時會在不同次 `collect()`
+    呼叫裡於 `glpi_logs` 產生 2~3 筆內容完全相同的紀錄，進而讓
+    `alerts` 表累積出重複告警。這裡只影響信件內容與筆數顯示；被判定為
+    重複、未出現在回傳結果中的告警仍會跟著同一批次一起標記為已寄送，
+    避免下一輪又重新出現在信件裡。
+    """
+    seen: set[tuple[str, str]] = set()
+    deduped: list[Alert] = []
+    for alert in alerts:
+        key = (alert.host, alert.summary)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(alert)
+    return deduped
+
+
 def render_alert_lines(alerts: list[Alert]) -> str:
     lines = []
     for alert in sorted(alerts, key=lambda a: (a.host, a.created_at or "")):
@@ -67,11 +87,12 @@ def dispatch_urgent(store: AlertStore, config: AlertHubConfig, mailer: Mailer) -
     for _, (recipients, group_alerts) in group_alerts_by_recipients(pending, config.recipients).items():
         if not recipients:
             continue
-        subject = f"緊急 urgent：{len(group_alerts)} 筆高風險告警"
-        body = render_urgent_body(group_alerts)
+        deduped_alerts = dedupe_alerts_by_host_summary(group_alerts)
+        subject = f"緊急 urgent：{len(deduped_alerts)} 筆高風險告警"
+        body = render_urgent_body(deduped_alerts)
         mailer.send(recipients, subject, body)
         store.mark_dispatched([a.id for a in group_alerts], CHANNEL_IMMEDIATE)
-        sent_count += len(group_alerts)
+        sent_count += len(deduped_alerts)
     return sent_count
 
 
@@ -101,10 +122,11 @@ def dispatch_digest(
         if last_sent is not None and now - last_sent < interval:
             continue  # 距離上次寄出還沒到設定的間隔，留著下一輪再處理
 
-        subject = f"組態異動彙整（{len(group_alerts)} 筆）"
-        body = render_digest_body(group_alerts, config.digest.interval_hours)
+        deduped_alerts = dedupe_alerts_by_host_summary(group_alerts)
+        subject = f"組態異動彙整（{len(deduped_alerts)} 筆）"
+        body = render_digest_body(deduped_alerts, config.digest.interval_hours)
         mailer.send(recipients, subject, body)
         store.mark_dispatched([a.id for a in group_alerts], CHANNEL_DIGEST)
         store.set_digest_last_sent(group_key, now)
-        sent_count += len(group_alerts)
+        sent_count += len(deduped_alerts)
     return sent_count
