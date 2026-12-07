@@ -200,6 +200,86 @@ LAST_USER_ROW = {
     "new_id": None,
 }
 
+# Software itemtype_link：純新增安裝（old_value 為空，new_value 不是版本升級格式）。
+SOFTWARE_INSTALL_ROW = {
+    "id": 18,
+    "itemtype": "Computer",
+    "items_id": 1,
+    "itemtype_link": "Software",
+    "linked_action": 0,
+    "user_name": None,
+    "date_mod": "2026-11-20 16:00:00",
+    "id_search_option": 160,
+    "old_value": "",
+    "new_value": "tree - 2.1.1-2",
+    "old_id": None,
+    "new_id": None,
+}
+
+# Software itemtype_link：純移除（new_value 為空）。
+SOFTWARE_UNINSTALL_ROW = {
+    "id": 19,
+    "itemtype": "Computer",
+    "items_id": 1,
+    "itemtype_link": "Software",
+    "linked_action": 0,
+    "user_name": None,
+    "date_mod": "2026-11-20 17:00:00",
+    "id_search_option": 160,
+    "old_value": "tree - 2.1.1-2",
+    "new_value": "",
+    "old_id": None,
+    "new_id": None,
+}
+
+# Software itemtype_link：版本升級，套件名稱不含連字號。
+SOFTWARE_UPGRADE_ROW_LIBC6 = {
+    "id": 20,
+    "itemtype": "Computer",
+    "items_id": 1,
+    "itemtype_link": "Software",
+    "linked_action": 0,
+    "user_name": None,
+    "date_mod": "2026-11-20 18:00:00",
+    "id_search_option": 160,
+    "old_value": "",
+    "new_value": "libc6 - 2.39-0ubuntu8.9 -> 2.39-0ubuntu8.12",
+    "old_id": None,
+    "new_id": None,
+}
+
+# Software itemtype_link：版本升級，套件名稱本身含連字號。
+SOFTWARE_UPGRADE_ROW_CHROME = {
+    "id": 21,
+    "itemtype": "Computer",
+    "items_id": 1,
+    "itemtype_link": "Software",
+    "linked_action": 0,
+    "user_name": None,
+    "date_mod": "2026-11-20 19:00:00",
+    "id_search_option": 160,
+    "old_value": "",
+    "new_value": "google-chrome-stable - 157.0.8103.50-1 -> 157.0.8103.78-1",
+    "old_id": None,
+    "new_id": None,
+}
+
+# Software itemtype_link：版本升級，套件名稱本身含數字/連字號版本字樣。
+SOFTWARE_UPGRADE_ROW_LINUX_HEADERS = {
+    "id": 22,
+    "itemtype": "Computer",
+    "items_id": 1,
+    "itemtype_link": "Software",
+    "linked_action": 0,
+    "user_name": None,
+    "date_mod": "2026-11-20 20:00:00",
+    "id_search_option": 160,
+    "old_value": "",
+    "new_value": "linux-headers-6.8.0-151 - 6.8.0-151.151 -> 6.8.0-152.152",
+    "old_id": None,
+    "new_id": None,
+}
+
 
 class InventoryDiffDetectorTests(unittest.TestCase):
     def test_only_fetches_rows_after_watermark(self):
@@ -333,6 +413,80 @@ class InventoryDiffDetectorTests(unittest.TestCase):
         # 只有 PARTIAL_TIMESTAMP_ROW_NEW (id=16) 應該存活，其他三筆各自
         # 因為 itemtype_link / 時間戳記 / id_search_option 被過濾掉。
         self.assertEqual([a.detail["glpi_log_id"] for a in alerts], [16])
+
+    def test_software_pure_install_keeps_existing_behavior(self):
+        row = dict(SOFTWARE_INSTALL_ROW)
+        alerts = build_alerts_from_log_rows([row], computer_names={1: "desktop-01"})
+        self.assertEqual(len(alerts), 1)
+        detail = alerts[0].detail
+        self.assertEqual(detail["change_type"], "install")
+        self.assertEqual(detail["old_value"], "")
+        self.assertEqual(detail["new_value"], "tree - 2.1.1-2")
+        self.assertEqual(detail["raw_old_value"], "")
+        self.assertEqual(detail["raw_new_value"], "tree - 2.1.1-2")
+        self.assertIn("tree - 2.1.1-2", alerts[0].summary)
+
+    def test_software_pure_uninstall_keeps_existing_behavior(self):
+        row = dict(SOFTWARE_UNINSTALL_ROW)
+        alerts = build_alerts_from_log_rows([row], computer_names={1: "desktop-01"})
+        self.assertEqual(len(alerts), 1)
+        detail = alerts[0].detail
+        self.assertEqual(detail["change_type"], "uninstall")
+        self.assertEqual(detail["old_value"], "tree - 2.1.1-2")
+        self.assertEqual(detail["new_value"], "")
+        self.assertEqual(detail["raw_old_value"], "tree - 2.1.1-2")
+        self.assertEqual(detail["raw_new_value"], "")
+
+    def test_software_upgrade_libc6_is_parsed(self):
+        row = dict(SOFTWARE_UPGRADE_ROW_LIBC6)
+        alerts = build_alerts_from_log_rows([row], computer_names={1: "desktop-01"})
+        detail = alerts[0].detail
+        self.assertEqual(detail["change_type"], "upgrade")
+        self.assertEqual(detail["old_value"], "2.39-0ubuntu8.9")
+        self.assertEqual(detail["new_value"], "2.39-0ubuntu8.12")
+        self.assertEqual(detail["raw_old_value"], "")
+        self.assertEqual(
+            detail["raw_new_value"], "libc6 - 2.39-0ubuntu8.9 -> 2.39-0ubuntu8.12"
+        )
+        self.assertIn("libc6", alerts[0].summary)
+        self.assertIn("'2.39-0ubuntu8.9'", alerts[0].summary)
+        self.assertIn("'2.39-0ubuntu8.12'", alerts[0].summary)
+
+    def test_software_upgrade_google_chrome_is_parsed(self):
+        row = dict(SOFTWARE_UPGRADE_ROW_CHROME)
+        alerts = build_alerts_from_log_rows([row], computer_names={1: "desktop-01"})
+        detail = alerts[0].detail
+        self.assertEqual(detail["change_type"], "upgrade")
+        self.assertEqual(detail["old_value"], "157.0.8103.50-1")
+        self.assertEqual(detail["new_value"], "157.0.8103.78-1")
+        self.assertIn("google-chrome-stable", alerts[0].summary)
+
+    def test_software_upgrade_linux_headers_is_parsed(self):
+        row = dict(SOFTWARE_UPGRADE_ROW_LINUX_HEADERS)
+        alerts = build_alerts_from_log_rows([row], computer_names={1: "desktop-01"})
+        detail = alerts[0].detail
+        self.assertEqual(detail["change_type"], "upgrade")
+        self.assertEqual(detail["old_value"], "6.8.0-151.151")
+        self.assertEqual(detail["new_value"], "6.8.0-152.152")
+        self.assertIn("linux-headers-6.8.0-151", alerts[0].summary)
+
+    def test_non_software_itemtype_link_unaffected_by_change_type(self):
+        rows = [r for r in SAMPLE_ROWS if r["itemtype"] == "Computer"]
+        alerts = build_alerts_from_log_rows(rows, computer_names={1: "desktop-01"})
+        for alert in alerts:
+            self.assertIsNone(alert.detail["change_type"])
+            self.assertEqual(alert.detail["raw_old_value"], alert.detail["old_value"])
+            self.assertEqual(alert.detail["raw_new_value"], alert.detail["new_value"])
+
+    def test_software_new_value_with_arrow_like_text_not_misparsed_as_upgrade(self):
+        # new_value 剛好含有 "->" 字樣，但不是「名稱 - 舊版 -> 新版」格式
+        # （缺少可切出名稱/舊版的 " - "），不應該被誤判成 upgrade。
+        row = dict(SOFTWARE_INSTALL_ROW)
+        row["new_value"] = "custom-tool -> enabled"
+        alerts = build_alerts_from_log_rows([row], computer_names={1: "desktop-01"})
+        detail = alerts[0].detail
+        self.assertEqual(detail["change_type"], "install")
+        self.assertEqual(detail["new_value"], "custom-tool -> enabled")
 
 
 if __name__ == "__main__":

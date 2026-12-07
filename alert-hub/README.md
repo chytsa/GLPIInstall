@@ -114,6 +114,28 @@ FLUSH PRIVILEGES;
 > 內音效卡變更本身就是想收到通知的異動，可自行把 `DeviceSoundCard` 從
 > `excluded_itemtype_links` 移除。
 
+## Software 版本異動分類（`change_type`）
+
+GLPI 對「軟體版本升級」的紀錄方式，是把新舊版本字串塞進同一個
+`new_value` 欄位（`old_value` 是空字串），格式類似
+`libc6 - 2.39-0ubuntu8.9 -> 2.39-0ubuntu8.12`，若不處理，照原本「全新
+安裝」的邏輯顯示，會讓單純的版本升級看起來像是全新安裝軟體。
+
+`itemtype_link == 'Software'` 的列現在會被解析、分類到 `detail.change_type`：
+
+| `change_type` | 說明 |
+|---|---|
+| `install` | `old_value` 為空、`new_value` 不是版本升級格式，視為全新安裝 |
+| `uninstall` | `new_value` 為空，視為移除 |
+| `upgrade` | `old_value` 為空、`new_value` 符合 `<套件名稱> - <舊版> -> <新版>` 格式，`summary` 會改用解析出來的套件名稱與新舊版本（例如「CMDB-106 的 rsyslog 由 '8.2312.0-3ubuntu9.4' 變更為 '8.2312.0-3ubuntu9.5'」），而不是原本整串塞進 summary |
+| `other`/`null` | 非 Software 的列，或不符合上述任何格式，行為維持原狀 |
+
+`detail` 另外新增 `raw_old_value`/`raw_new_value`，保留 GLPI 原始未解析
+的字串，供之後正規化邏輯誤判時回頭查原始資料除錯；既有的 `old_value`/
+`new_value` 欄位在 `upgrade` 情況下會是解析後的值（維持欄位名稱不變，
+向下相容既有的 `detail` 結構）。這只是解析既有欄位、新增分類，不是新的
+過濾條件，不會增減告警筆數。
+
 ## 如何查詢要排除的 `id_search_option`
 
 當收到的告警裡出現 `itemtype_link` 為空（顯示為「欄位」）的雜訊時，可以

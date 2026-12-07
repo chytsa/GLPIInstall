@@ -26,6 +26,35 @@ def _looks_like_full_timestamp(value: Any) -> bool:
         return False
     return bool(_FULL_TIMESTAMP_RE.match(value.strip()))
 
+
+def _parse_software_upgrade(new_value: Any) -> tuple[str, str, str] | None:
+    """嘗試把 Software `itemtype_link` 的 new_value 解析成 (套件名稱, 舊版本, 新版本)。
+
+    GLPI 對「版本升級」的紀錄方式是 `old_value=''`，把新舊版本字串塞進
+    同一個 `new_value` 欄位，格式為 `<套件名稱> - <舊版本> -> <新版本>`，
+    容易被誤判成「全新安裝」。
+
+    用最後一個 ` -> ` 切出新版本，再用剩餘字串裡最後一個 ` - ` 切出
+    套件名稱與舊版本。套件名稱本身可能含有連字號/數字（例如
+    `linux-headers-6.8.0-151`、`google-chrome-stable`），但這些連字號前後
+    沒有空白，不會跟作為分隔符的 ` - `/` -> `（前後皆有空白）搞混。
+    不符合這個格式（例如字串裡剛好含有 `->` 但不是版本格式）就回傳
+    `None`，呼叫端會視為一般的「全新安裝」。
+    """
+    if not isinstance(new_value, str) or " -> " not in new_value:
+        return None
+    prefix, _, new_version = new_value.rpartition(" -> ")
+    if " - " not in prefix:
+        return None
+    name, _, old_version = prefix.rpartition(" - ")
+    name = name.strip()
+    old_version = old_version.strip()
+    new_version = new_version.strip()
+    if not name or not old_version or not new_version:
+        return None
+    return name, old_version, new_version
+
+
 try:  # pragma: no cover - 匯入失敗只在真的要連線時才會造成問題
     import pymysql
     import pymysql.cursors
@@ -100,6 +129,12 @@ def build_alerts_from_log_rows(
     - `excluded_id_search_options`：濾掉特定 `id_search_option`（GLPI 的
       搜尋選項編號依版本/環境可能不同，無法寫死猜測預設值，需自行從
       `detail.glpi_log_id` 查出要排除的編號）。
+
+    `itemtype_link == 'Software'` 的列會額外做版本異動正規化（見
+    `_parse_software_upgrade`），把 `change_type` 分類為
+    `install`/`uninstall`/`upgrade`/`other`，`detail` 會同時保留原始未解析
+    的 `raw_old_value`/`raw_new_value`。這只是解析既有欄位、新增分類，
+    不是過濾條件，不會增減告警筆數。
     """
     excluded = set(excluded_itemtype_links or [])
     excluded_search_options = set(excluded_id_search_options or [])
@@ -120,8 +155,28 @@ def build_alerts_from_log_rows(
             host = f"{row['itemtype']}#{items_id}"
 
         field = row.get("itemtype_link") or "欄位"
-        old_value = row.get("old_value")
-        new_value = row.get("new_value")
+        raw_old_value = row.get("old_value")
+        raw_new_value = row.get("new_value")
+        old_value = raw_old_value
+        new_value = raw_new_value
+        change_type = None
+
+        if row.get("itemtype_link") == "Software":
+            if raw_new_value == "":
+                change_type = "uninstall"
+            elif raw_old_value == "":
+                parsed = _parse_software_upgrade(raw_new_value)
+                if parsed:
+                    pkg_name, parsed_old, parsed_new = parsed
+                    change_type = "upgrade"
+                    field = pkg_name
+                    old_value = parsed_old
+                    new_value = parsed_new
+                else:
+                    change_type = "install"
+            else:
+                change_type = "other"
+
         summary = f"{host} 的 {field} 由 '{old_value}' 變更為 '{new_value}'"
 
         alerts.append(
@@ -140,6 +195,9 @@ def build_alerts_from_log_rows(
                     "date_mod": str(row.get("date_mod")) if row.get("date_mod") else None,
                     "old_value": old_value,
                     "new_value": new_value,
+                    "change_type": change_type,
+                    "raw_old_value": raw_old_value,
+                    "raw_new_value": raw_new_value,
                 },
             )
         )
